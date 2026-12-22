@@ -401,7 +401,7 @@ priv fn os_str_has_nul(s: str) -> bool {
 }
 
 /// Direct, 100% worker-shareable POSIX OS-pipe process executor built strictly on shareable
-/// `06e35d0ed7`-compatible services (`std.sys.ProcSys`, `std.os.Libc`, `std.sys.SystemPoll`,
+/// `06e35d0ed7`-compatible services (`std.sys.ProcSys`, `std.os.Libc`, `std.sys.Poll.Live`,
 /// `std.sys.inherited_env`). Never touches `WinEnvRawSys`, `std.sys.Process`, `/tmp`, or `/bin/sh`:
 /// - Handles BOTH commands with stdin (`has_stdin != 0`) and commands without stdin (`has_stdin == 0`,
 ///   binding fd `0` to `/dev/null`).
@@ -614,7 +614,7 @@ priv fn os_exec_posix_pipe(
         let scratch_b: std.bytes.Bytes = std.bytes.Bytes.zeroed(8192u64)
         let scratch: [u8] = scratch_b.slice_mut(0u64, 8192u64)
 
-        provide { std.sys.SystemPoll } {
+        provide { std.sys.Poll.Live } {
             let poller_res: Result<std.sys.Poller, std.sys.IoError> = try { .Ok(std.sys.Poll.open()?) } catch { e => .Err(e) }
             let poller: std.sys.Poller = match poller_res {
                 .Ok(p) => p,
@@ -764,7 +764,7 @@ priv fn os_exec_posix_pipe(
         }
         if !reaped {
             if timeout_ns > 0u64 {
-                provide { std.sys.SystemPoll } {
+                provide { std.sys.Poll.Live } {
                     let wp_res: Result<std.sys.Poller, std.sys.IoError> = try { .Ok(std.sys.Poll.open()?) } catch { e => .Err(e) }
                     match wp_res {
                         .Err(std.sys.IoError { .. }) => {
