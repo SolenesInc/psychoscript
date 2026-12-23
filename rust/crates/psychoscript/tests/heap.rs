@@ -125,7 +125,7 @@ fn garbage_is_collected_and_does_not_count() {
 }
 
 /// Garbage a run makes in a few big pieces is collected once it reaches what the limit leaves, though it fills too few
-/// slots to start a cycle.
+/// slots to start a cycle, and also where the run takes no back-edge.
 #[test]
 fn garbage_in_big_pieces_stays_within_the_limit() {
     for made in [
@@ -136,17 +136,28 @@ fn garbage_in_big_pieces_stays_within_the_limit() {
         "new Array(100_000)",
         "new Uint8Array(1_000_000)",
     ] {
-        let code = format!(
-            r#"
-            const text = "x".repeat(1_000_000)
-            const items = new Array(100_000).fill(1)
-            for (let i = 0; i < 400; i++) {made}
-            "#
-        );
-        let (session, outcome) = capped(64 << 20).session(&*code, &ProgramOptions::new());
-        assert!(outcome.result.is_ok(), "{made}: {:?}", outcome.result);
-        let held = session.allocated_bytes().total();
-        assert!(held < 100 << 20, "{made} left {held} bytes");
+        for run in [
+            "for (let i = 0; i < 400; i++) make(i)",
+            "new Array(400).fill(0).forEach((_, i) => make(i))",
+            "const down = i => { make(i); if (i > 0) down(i - 1) }; down(400)",
+        ] {
+            let code = format!(
+                r#"
+                const text = "x".repeat(1_000_000)
+                const items = new Array(100_000).fill(1)
+                const make = i => {{ {made} }}
+                {run}
+                "#
+            );
+            let (session, outcome) = capped(64 << 20).session(&*code, &ProgramOptions::new());
+            assert!(
+                outcome.result.is_ok(),
+                "{made}, {run}: {:?}",
+                outcome.result
+            );
+            let held = session.allocated_bytes().total();
+            assert!(held < 100 << 20, "{made}, {run} left {held} bytes");
+        }
     }
 }
 

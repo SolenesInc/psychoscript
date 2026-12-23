@@ -3113,8 +3113,8 @@ impl Vm {
     }
 
     /// `push_closure_frame` past its step budget: the budget's slow path, then the push again with the step spent. A
-    /// suspend someone wants (not the collector) puts an `EntryPause` frame above the new one, so loop-free recursion
-    /// stops too, and the dispatch loop takes no step of its own for it.
+    /// suspend someone wants (not the collector, unless for a whole cycle) puts an `EntryPause` frame above the new
+    /// one, so loop-free recursion stops too, and the dispatch loop takes no step of its own for it.
     #[cold]
     #[inline(never)]
     fn push_closure_frame_out(
@@ -3133,7 +3133,7 @@ impl Vm {
             self.constructing = true;
         }
         self.push_closure_frame(id, fpos, argc, is_base)?;
-        if self.suspend_wanted && !self.gc.owns_suspend() {
+        if self.suspend_wanted && (self.gc.wants_whole_cycle() || !self.gc.owns_suspend()) {
             self.push_entry_pause();
         }
         Ok(())

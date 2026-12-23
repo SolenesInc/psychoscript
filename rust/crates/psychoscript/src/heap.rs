@@ -70,13 +70,14 @@ pub(crate) struct HeapMeter {
 
 impl HeapMeter {
     fn due(&self) -> bool {
-        let Some(limit) = self.limit else {
-            return false;
-        };
-        match self.live {
-            None => true,
-            Some(live) => self.debt >= limit.saturating_sub(live).max(limit / 16),
-        }
+        self.limit.is_some() && self.live.is_none() || self.filled()
+    }
+
+    /// The bytes made since the last measurement reach what the limit leaves.
+    fn filled(&self) -> bool {
+        let live = self.live.unwrap_or(0);
+        self.limit
+            .is_some_and(|limit| self.debt >= limit.saturating_sub(live).max(limit / 16))
     }
 
     /// At a wait for the host: once the run allocated a sixteenth of what it last reached, the pacing of a limit's
@@ -259,15 +260,15 @@ impl Vm {
         }
     }
 
-    /// Once that makes a measurement due, the next back-edge takes it: a few of them can make more than the limit
-    /// before the fuel runs out. A restored run's first one waits for the fuel.
+    /// Once they reach what the limit leaves, the next back-edge measures: a few of them can make more than the limit
+    /// before the fuel runs out.
     #[inline(never)]
     fn charge_metered(&mut self, bytes: u64) {
         let Some(m) = self.heap_meter.as_deref_mut() else {
             return;
         };
         m.debt += bytes;
-        if m.live.is_some() && m.due() && self.replay_meter.is_none() {
+        if m.filled() && self.replay_meter.is_none() {
             self.stop_soon();
         }
     }
@@ -517,7 +518,6 @@ pub(crate) fn storage_zeroed(vm: &mut Vm, len: usize) -> Result<Vec<u8>, Value> 
         return Err(Value::Undef);
     }
     data.resize(len, 0);
-    vm.charge_heap(len as u64);
     Ok(data)
 }
 
