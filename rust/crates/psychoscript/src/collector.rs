@@ -1440,6 +1440,8 @@ pub struct Gc {
     requested: bool,
     /// The collector set `suspend_wanted` to reach a safe point; nobody else wants the run to stop.
     owns_suspend: bool,
+    /// The step that is due takes the cycle to its end.
+    whole: bool,
     /// Set when program/host code runs while a cycle is active (cleared at `gc_start` when idle),
     /// so `gc_trim_idle` knows when Yuasa floating garbage may have survived the cycle.
     floating: bool,
@@ -1588,6 +1590,7 @@ impl Gc {
             debt: 0,
             requested: false,
             owns_suspend: false,
+            whole: false,
             floating: false,
             obj_sweep: (0, 0),
             cell_sweep: (0, 0),
@@ -2576,6 +2579,13 @@ impl Vm {
         self.gc.cell_limit = limit(self.cells.len(), !self.gc.cell_free.is_empty());
         let strings_free = !self.atoms.gc.free.is_empty() || !self.atoms.gc.atom_free.is_empty();
         self.atoms.gc_limit = limit(self.atoms.bufs.len(), strings_free);
+    }
+
+    /// Asks for a whole cycle at the next safe point. The heap meter does so when the bytes a run made reach what its
+    /// limit leaves, however few slots they fill.
+    pub(crate) fn gc_whole_cycle(&mut self) {
+        self.gc.whole = true;
+        self.gc_request();
     }
 
     fn gc_request(&mut self) {
@@ -3723,6 +3733,11 @@ impl Vm {
     pub(crate) fn gc_point(&mut self) -> bool {
         if self.gc.requested && !self.gc_busy() {
             self.gc.requested = false;
+            if std::mem::take(&mut self.gc.whole) {
+                let alone = self.gc.owns_suspend;
+                self.gc_finish_cycle();
+                return alone;
+            }
             self.gc_step();
         }
         if !self.gc.owns_suspend {
