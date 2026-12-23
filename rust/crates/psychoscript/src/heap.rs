@@ -250,12 +250,25 @@ impl Vm {
         }
     }
 
-    /// Charges the heap meter with `bytes` an instruction or built-in adds to an existing array or object, which
-    /// allocates no object or string the arenas' growth would count.
+    /// Charges the heap meter with `bytes` of text, elements or storage a program makes, which the arenas' growth does
+    /// not count.
     #[inline]
     pub(crate) fn charge_heap(&mut self, bytes: u64) {
-        if let Some(m) = self.heap_meter.as_deref_mut() {
-            m.debt += bytes;
+        if self.heap_meter.is_some() {
+            self.charge_metered(bytes);
+        }
+    }
+
+    /// Once that makes a measurement due, the next back-edge takes it: a few of them can make more than the limit
+    /// before the fuel runs out. A restored run's first one waits for the fuel.
+    #[inline(never)]
+    fn charge_metered(&mut self, bytes: u64) {
+        let Some(m) = self.heap_meter.as_deref_mut() else {
+            return;
+        };
+        m.debt += bytes;
+        if m.live.is_some() && m.due() && self.replay_meter.is_none() {
+            self.stop_soon();
         }
     }
 
@@ -323,6 +336,8 @@ impl Vm {
         if self.fatal.is_some() {
             return false;
         }
+        self.gc_whole_cycle();
+        self.stop_soon();
         let live = self.heap_meter.as_deref().and_then(|m| m.live).unwrap_or(0);
         let projected = live.saturating_add(bytes);
         if projected <= limit {
@@ -375,6 +390,7 @@ impl Vm {
         self.heap_charge(fuel);
         if self.heap_meter.as_deref().is_some_and(HeapMeter::due) {
             self.heap_measure();
+            self.gc_whole_cycle();
         }
     }
 
@@ -390,6 +406,7 @@ impl Vm {
             push_roots(self);
             self.heap_measure();
             self.stack.truncate(base);
+            self.gc_whole_cycle();
         }
     }
 
@@ -500,6 +517,7 @@ pub(crate) fn storage_zeroed(vm: &mut Vm, len: usize) -> Result<Vec<u8>, Value> 
         return Err(Value::Undef);
     }
     data.resize(len, 0);
+    vm.charge_heap(len as u64);
     Ok(data)
 }
 
