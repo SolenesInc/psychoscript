@@ -501,8 +501,8 @@ fn sparse_array_fuel_steps_count_against_max_steps() {
 #[test]
 fn a_regular_expression_stops_at_the_step_budget() {
     let rt = Runtime::make().limits(steps(1_000_000));
-    // Each would take minutes to ages: by its paths, by looking ahead, by what one loop reads, and by what a back
-    // reference compares. A text beyond Latin letters is matched as code units, and with `u` as code points.
+    // Each takes far more: by its paths, by looking ahead, by what one loop reads, by what a back reference compares,
+    // and by the groups that a lookahead copies. A text beyond Latin letters is matched as code units, and with `u` as code points.
     let bombs = [
         "/^(a+)+$/.test('a'.repeat(60) + 'b')",
         "/^(a+)+$/.test('a'.repeat(60) + '語')",
@@ -510,6 +510,7 @@ fn a_regular_expression_stops_at_the_step_budget() {
         "/^(?!(a+)+$)/.test('a'.repeat(60) + 'b')",
         "/a{50000}b/.test('a'.repeat(1000000))",
         "/^(a{100000})(?:\\1|x)*?y/.test('a'.repeat(5000000))",
+        "new RegExp('(?!b' + '()'.repeat(32000) + ')c').test('a'.repeat(10000))",
         "('a'.repeat(60) + 'b').search(/^(a+)+$/)",
         "('a'.repeat(60) + 'b').match(/^(a+)+$/)",
         "('a'.repeat(60) + 'b').replace(/^(a+)+$/g, '')",
@@ -527,6 +528,9 @@ fn a_regular_expression_stops_at_the_step_budget() {
     // A run that stays below the budget gets what it asked for, however many matches it makes.
     let many = "return 'ab '.repeat(10000).replace(/\\w+ /g, 'x').length";
     assert_eq!(rt.execute(many).json().unwrap(), 10_000);
+    // A loop that fails at its first character took one step, whatever it needs at least.
+    let least = "return /[0-9]{500}/.test('x'.repeat(100000))";
+    assert_eq!(rt.execute(least).json().unwrap(), false);
 }
 
 #[test]

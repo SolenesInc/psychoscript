@@ -54,9 +54,10 @@ impl<Producer: MatchProducer> Matches<Producer> {
         Matches { mp, position }
     }
 
-    /// Limit how many steps the matches take together: one for each instruction, and one for each
-    /// byte or code unit that a loop over single characters reads. An iterator that runs out of
-    /// them ends, and `steps_left` is then 0. Only the backtracking engine counts them.
+    /// Limit how many steps the matches take together: one for each instruction, one for each byte
+    /// or code unit that a loop over single characters or a back reference reads, and one for each
+    /// group that a lookaround copies. An iterator that runs out of them ends, and `steps_left` is
+    /// then 0. Only the backtracking engine counts them.
     pub fn with_step_limit(mut self, steps: u64) -> Self {
         self.mp.limit_steps(steps);
         self

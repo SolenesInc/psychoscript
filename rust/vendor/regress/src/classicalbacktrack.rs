@@ -182,7 +182,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
     }
 
     // Drive the loop up to \p max times.
-    // \return the position (min, max), or None on failure.
+    // \return the position (min, max), or on failure how far it got.
     #[inline(always)]
     fn run_scm_loop_impl<Dir: Direction, Scm: SingleCharMatcher<Input, Dir>>(
         input: &Input,
@@ -191,13 +191,14 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         max: usize,
         dir: Dir,
         matcher: Scm,
-    ) -> Option<(Input::Position, Input::Position)> {
+    ) -> Result<(Input::Position, Input::Position), Input::Position> {
         debug_assert!(min <= max, "min should be <= max");
         // Drive the iteration min times.
         // That tells us the min position.
         for _ in 0..min {
+            let saved = pos;
             if !matcher.matches(input, dir, &mut pos) {
-                return None;
+                return Err(saved);
             }
         }
         let min_pos = pos;
@@ -211,7 +212,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
             }
         }
         let max_pos = pos;
-        Some((min_pos, max_pos))
+        Ok((min_pos, max_pos))
     }
 
     // Compute the maximum position from a starting position, up to a limit.
@@ -243,10 +244,11 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         max: usize,
         dir: Dir,
         ip: IP,
-    ) -> Option<(Input::Position, Input::Position)> {
+    ) -> Result<(Input::Position, Input::Position), Input::Position> {
         match re.insns.iat(ip + 1) {
             &Insn::Char(c) => {
-                let c = <<Input as InputIndexer>::Element as ElementType>::try_from(c)?;
+                let c =
+                    <<Input as InputIndexer>::Element as ElementType>::try_from(c).ok_or(pos)?;
                 Self::run_scm_loop_impl(input, pos, min, max, dir, scm::Char { c })
             }
             &Insn::Bracket(idx) => {
@@ -399,19 +401,15 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         // For non-greedy loops, we can avoid computing the maximum match eagerly.
         // We'll only compute it when we need to set up backtracking.
         let eager_max = if greedy { max } else { min };
-        let Some((min_pos, max_pos)) =
-            Self::with_scm_loop_impl(self.re, input, *pos, min, eager_max, dir, ip)
-        else {
-            // It read no more than this.
-            let end = if Dir::FORWARD {
-                input.right_end()
-            } else {
-                input.left_end()
+        let (min_pos, max_pos) =
+            match Self::with_scm_loop_impl(self.re, input, *pos, min, eager_max, dir, ip) {
+                Ok(found) => found,
+                Err(reached) => {
+                    let read = Self::distance::<Dir>(*pos, reached);
+                    self.steps = self.steps.saturating_sub(read as u64);
+                    return None;
+                }
             };
-            let read = Self::distance::<Dir>(*pos, end).min(min);
-            self.steps = self.steps.saturating_sub(read as u64);
-            return None;
-        };
         let (min_pos, max_pos) = if greedy {
             (min_pos, max_pos)
         } else {
@@ -480,6 +478,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         // Copy capture groups, because if the match fails (or if we are inverted)
         // we need to restore these.
         let range = (start_group as usize)..(end_group as usize);
+        self.steps = self.steps.saturating_sub(range.len() as u64);
         // TODO: consider retaining storage here?
         // Temporarily defeat backtracking.
         let saved_groups = self.s.groups.iat(range.clone()).to_vec();

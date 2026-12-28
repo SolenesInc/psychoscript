@@ -1,5 +1,5 @@
 diff --git a/src/classicalbacktrack.rs b/src/classicalbacktrack.rs
-index d1e4d26..f422194 100644
+index d1e4d26..06e71c6 100644
 --- a/src/classicalbacktrack.rs
 +++ b/src/classicalbacktrack.rs
 @@ -73,6 +73,8 @@ pub(crate) struct MatchAttempter<'a, Input: InputIndexer> {
@@ -19,7 +19,56 @@ index d1e4d26..f422194 100644
          }
      }
  
-@@ -371,6 +374,12 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
+@@ -179,7 +182,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
+     }
+ 
+     // Drive the loop up to \p max times.
+-    // \return the position (min, max), or None on failure.
++    // \return the position (min, max), or on failure how far it got.
+     #[inline(always)]
+     fn run_scm_loop_impl<Dir: Direction, Scm: SingleCharMatcher<Input, Dir>>(
+         input: &Input,
+@@ -188,13 +191,14 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
+         max: usize,
+         dir: Dir,
+         matcher: Scm,
+-    ) -> Option<(Input::Position, Input::Position)> {
++    ) -> Result<(Input::Position, Input::Position), Input::Position> {
+         debug_assert!(min <= max, "min should be <= max");
+         // Drive the iteration min times.
+         // That tells us the min position.
+         for _ in 0..min {
++            let saved = pos;
+             if !matcher.matches(input, dir, &mut pos) {
+-                return None;
++                return Err(saved);
+             }
+         }
+         let min_pos = pos;
+@@ -208,7 +212,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
+             }
+         }
+         let max_pos = pos;
+-        Some((min_pos, max_pos))
++        Ok((min_pos, max_pos))
+     }
+ 
+     // Compute the maximum position from a starting position, up to a limit.
+@@ -240,10 +244,11 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
+         max: usize,
+         dir: Dir,
+         ip: IP,
+-    ) -> Option<(Input::Position, Input::Position)> {
++    ) -> Result<(Input::Position, Input::Position), Input::Position> {
+         match re.insns.iat(ip + 1) {
+             &Insn::Char(c) => {
+-                let c = <<Input as InputIndexer>::Element as ElementType>::try_from(c)?;
++                let c =
++                    <<Input as InputIndexer>::Element as ElementType>::try_from(c).ok_or(pos)?;
+                 Self::run_scm_loop_impl(input, pos, min, max, dir, scm::Char { c })
+             }
+             &Insn::Bracket(idx) => {
+@@ -371,6 +376,12 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
          Some(result)
      }
  
@@ -32,24 +81,20 @@ index d1e4d26..f422194 100644
      // Given that ip points at a loop whose body matches exactly one character, run
      // a "single character loop". The big idea here is that we don't need to save
      // our position every iteration: we know that our loop body matches a single
-@@ -389,13 +398,23 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
+@@ -389,13 +400,19 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
      ) -> Option<IP> {
          // For non-greedy loops, we can avoid computing the maximum match eagerly.
          // We'll only compute it when we need to set up backtracking.
 +        let eager_max = if greedy { max } else { min };
-+        let Some((min_pos, max_pos)) =
-+            Self::with_scm_loop_impl(self.re, input, *pos, min, eager_max, dir, ip)
-+        else {
-+            // It read no more than this.
-+            let end = if Dir::FORWARD {
-+                input.right_end()
-+            } else {
-+                input.left_end()
++        let (min_pos, max_pos) =
++            match Self::with_scm_loop_impl(self.re, input, *pos, min, eager_max, dir, ip) {
++                Ok(found) => found,
++                Err(reached) => {
++                    let read = Self::distance::<Dir>(*pos, reached);
++                    self.steps = self.steps.saturating_sub(read as u64);
++                    return None;
++                }
 +            };
-+            let read = Self::distance::<Dir>(*pos, end).min(min);
-+            self.steps = self.steps.saturating_sub(read as u64);
-+            return None;
-+        };
          let (min_pos, max_pos) = if greedy {
 -            // For greedy loops, compute both min and max positions
 -            Self::with_scm_loop_impl(self.re, input, *pos, min, max, dir, ip)?
@@ -61,7 +106,7 @@ index d1e4d26..f422194 100644
              // For non-greedy loops, we only compute the max position if we need to set up backtracking
              let max_pos = if min < max {
                  // We need to compute the max for backtracking purposes
-@@ -415,6 +434,9 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
+@@ -415,6 +432,9 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
              "min should be <= (>=) max if cursor is tracking forwards (backwards)"
          );
  
@@ -71,7 +116,15 @@ index d1e4d26..f422194 100644
          // Oh no where is the continuation? It's one past the loop body, which is one
          // past the loop. Strap in!
          let continuation = ip + 2;
-@@ -643,6 +665,11 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
+@@ -458,6 +478,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
+         // Copy capture groups, because if the match fails (or if we are inverted)
+         // we need to restore these.
+         let range = (start_group as usize)..(end_group as usize);
++        self.steps = self.steps.saturating_sub(range.len() as u64);
+         // TODO: consider retaining storage here?
+         // Temporarily defeat backtracking.
+         let saved_groups = self.s.groups.iat(range.clone()).to_vec();
+@@ -643,6 +664,11 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
          // to.
          #[allow(clippy::never_loop)]
          'nextinsn: loop {
@@ -83,7 +136,7 @@ index d1e4d26..f422194 100644
              'backtrack: loop {
                  // Helper macro to either increment ip and go to the next insn, or backtrack.
                  macro_rules! next_or_bt {
-@@ -860,6 +887,8 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
+@@ -860,6 +886,8 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                          // Note we may be in the capture group we are examining, e.g. /(abc\1)/.
                          let matched;
                          if let Some(orig_range) = cg.as_range() {
@@ -92,7 +145,7 @@ index d1e4d26..f422194 100644
                              if icase {
                                  matched = matchers::backref_icase(input, dir, orig_range, &mut pos);
                              } else {
-@@ -1086,6 +1115,9 @@ impl<Input: InputIndexer> BacktrackExecutor<'_, Input> {
+@@ -1086,6 +1114,9 @@ impl<Input: InputIndexer> BacktrackExecutor<'_, Input> {
                  }
                  return Some(self.successful_match(pos, end));
              }
@@ -102,7 +155,7 @@ index d1e4d26..f422194 100644
              // Didn't find it at this position, try the next one.
              pos = inp.next_right_pos(pos)?;
          }
-@@ -1099,6 +1131,14 @@ impl<Input: InputIndexer> exec::MatchProducer for BacktrackExecutor<'_, Input> {
+@@ -1099,6 +1130,14 @@ impl<Input: InputIndexer> exec::MatchProducer for BacktrackExecutor<'_, Input> {
          self.input.try_move_right(self.input.left_end(), offset)
      }
  
@@ -118,7 +171,7 @@ index d1e4d26..f422194 100644
          &mut self,
          pos: Input::Position,
 diff --git a/src/exec.rs b/src/exec.rs
-index 1181ed3..e6b4449 100644
+index 1181ed3..573fae4 100644
 --- a/src/exec.rs
 +++ b/src/exec.rs
 @@ -22,6 +22,14 @@ pub trait MatchProducer: core::fmt::Debug {
@@ -136,14 +189,15 @@ index 1181ed3..e6b4449 100644
  }
  
  /// A trait for executing a regex.
-@@ -45,6 +53,19 @@ impl<Producer: MatchProducer> Matches<Producer> {
+@@ -45,6 +53,20 @@ impl<Producer: MatchProducer> Matches<Producer> {
          let position = mp.initial_position(start);
          Matches { mp, position }
      }
 +
-+    /// Limit how many steps the matches take together: one for each instruction, and one for each
-+    /// byte or code unit that a loop over single characters reads. An iterator that runs out of
-+    /// them ends, and `steps_left` is then 0. Only the backtracking engine counts them.
++    /// Limit how many steps the matches take together: one for each instruction, one for each byte
++    /// or code unit that a loop over single characters or a back reference reads, and one for each
++    /// group that a lookaround copies. An iterator that runs out of them ends, and `steps_left` is
++    /// then 0. Only the backtracking engine counts them.
 +    pub fn with_step_limit(mut self, steps: u64) -> Self {
 +        self.mp.limit_steps(steps);
 +        self
