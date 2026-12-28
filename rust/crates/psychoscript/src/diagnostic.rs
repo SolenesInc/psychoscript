@@ -71,7 +71,7 @@ pub struct Limits {
     /// slice. `None` (the default) is no limit.
     pub slice_ms: Option<u64>,
     /// The most steps a run may take: one for each loop back-edge, function call and job, plus what a built-in's call
-    /// spends. A run past it stops with [`DiagnosticKind::StepExceeded`], where it is, rather than waiting for the
+    /// spends and what a regular expression's match does. A run past it stops with [`DiagnosticKind::StepExceeded`], where it is, rather than waiting for the
     /// clock: an embedder can then bound a run by its work rather than by the machine it runs on. Counted from the
     /// start of a run, of a session's call, or of a live session's entry, and kept across a suspend and resume.
     /// `None` (the default) is no limit, and leaves the interpreter's loop with no extra work at all.

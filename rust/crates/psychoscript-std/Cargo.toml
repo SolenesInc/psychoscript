@@ -37,7 +37,7 @@ modules = [
 psychoscript = { version = "0.10", path = "../psychoscript", default-features = false, features = ["compiler"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 # The patterns a `seal` finds secrets with: psychoscript's own RegExp engine, already a dependency of it.
-regress = { version = "0.12.0", default-features = false, features = ["std"] }
+regress = { version = "0.12.0", path = "../../vendor/regress", default-features = false, features = ["std"] }
 thiserror = "2"
 zeroize = "1.9"
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"], optional = true }

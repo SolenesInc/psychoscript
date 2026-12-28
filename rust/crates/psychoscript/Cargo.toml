@@ -81,7 +81,8 @@ oxc_semantic = { version = "0.159", optional = true }
 oxc_span = { version = "0.159", optional = true }
 oxc_str = { version = "0.159", optional = true }
 oxc_syntax = { version = "0.159", optional = true }
-regress = { version = "0.12.0", default-features = false, features = ["std", "utf16"] }
+# By path, for its limit of a match's steps: see `rust/scripts/vendor-regress.sh`.
+regress = { version = "0.12.0", path = "../../vendor/regress", default-features = false, features = ["std", "utf16"] }
 rustc-hash = "2"
 # `float_roundtrip`: a saved state's numbers read back from `to_bytes` exactly, not to the nearest few ulps.
 serde_json = { version = "1", features = ["float_roundtrip"] }

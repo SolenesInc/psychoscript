@@ -47,9 +47,6 @@ impl RegExpData {
         &self.compiled.flags
     }
     #[inline]
-    pub(crate) fn regex(&self) -> &regress::Regex {
-        &self.compiled.regex
-    }
     fn has(&self, flag: char) -> bool {
         self.compiled.flags.contains(flag)
     }
@@ -728,21 +725,35 @@ impl Subject {
     }
 }
 
-/// The leftmost match starting at or after `start`.
-pub fn find(
-    re: &regress::Regex,
+/// The leftmost match starting at or after `start`. Its steps count against `Limits::max_steps` and end the run there,
+/// because no clock is looked at during a match.
+fn find(
+    vm: &mut Vm,
+    re: &CompiledRegExp,
     unicode: bool,
     subject: &Subject,
     start: usize,
-) -> Option<regress::Match> {
+) -> Result<Option<regress::Match>, Value> {
+    // The matches of the three encodings have types of their own.
+    macro_rules! first {
+        ($matches:expr, $limit:expr) => {{
+            let mut matches = $matches.with_step_limit($limit);
+            let found = matches.next();
+            (found, matches.steps_left())
+        }};
+    }
     if start > subject.len() {
-        return None;
+        return Ok(None);
     }
-    match &subject.units {
-        None => re.find_from(&subject.text, start).next(),
-        Some(units) if unicode => re.find_from_utf16(units, start).next(),
-        Some(units) => re.find_from_ucs2(units, start).next(),
-    }
+    let limit = vm.steps_left();
+    let re = &re.regex;
+    let (found, left) = match &subject.units {
+        None => first!(re.find_from(&subject.text, start), limit),
+        Some(units) if unicode => first!(re.find_from_utf16(units, start), limit),
+        Some(units) => first!(re.find_from_ucs2(units, start), limit),
+    };
+    vm.spend_steps(limit - left, found.is_none() && left == 0)?;
+    Ok(found)
 }
 
 /// RegExpBuiltinExec: one match honoring and updating `lastIndex`.
@@ -759,8 +770,8 @@ fn exec_raw(vm: &mut Vm, id: Id, subject: &Subject) -> Result<Option<regress::Ma
         return Ok(None);
     }
     let start = start as usize;
-    let m = find(data(vm, id).regex(), unicode, subject, start);
-    let m = match m {
+    let compiled = Arc::clone(&data(vm, id).compiled);
+    let m = match find(vm, &compiled, unicode, subject, start)? {
         Some(m) if !sticky || m.start() == start => m,
         _ => {
             if global || sticky {
@@ -1161,11 +1172,13 @@ pub fn string_search(vm: &mut Vm, s: StrId, pat: &Value) -> Res {
     let subject = Subject::new(vm, s);
     let r = data(vm, id);
     let (sticky, unicode) = (r.sticky(), r.full_unicode());
-    let m = find(r.regex(), unicode, &subject, 0);
-    Ok(Value::Num(match m {
-        Some(m) if !sticky || m.start() == 0 => m.start() as f64,
-        _ => -1.0,
-    }))
+    let compiled = Arc::clone(&r.compiled);
+    Ok(Value::Num(
+        match find(vm, &compiled, unicode, &subject, 0)? {
+            Some(m) if !sticky || m.start() == 0 => m.start() as f64,
+            _ => -1.0,
+        },
+    ))
 }
 
 /// GetSubstitution: expands `$$`, `$&`, `` $` ``, `$'`, `$n`, `$nn` and `$<name>` in a replacement template.
@@ -1438,7 +1451,7 @@ pub fn string_split(vm: &mut Vm, s: StrId, re: Id, limit: Value) -> Res {
     }
     let size = subject.len();
     if size == 0 {
-        if find(&compiled.regex, unicode, &subject, 0).is_some_and(|m| m.start() == 0) {
+        if find(vm, &compiled, unicode, &subject, 0)?.is_some_and(|m| m.start() == 0) {
             return Ok(vm.new_array(out));
         }
         return Ok(vm.new_array(vec![Value::Str(s)]));
@@ -1454,7 +1467,7 @@ pub fn string_split(vm: &mut Vm, s: StrId, re: Id, limit: Value) -> Res {
             }
         })?;
         iter += 1;
-        let Some(m) = find(&compiled.regex, unicode, &subject, q) else {
+        let Some(m) = find(vm, &compiled, unicode, &subject, q)? else {
             break;
         };
         if m.start() >= size {

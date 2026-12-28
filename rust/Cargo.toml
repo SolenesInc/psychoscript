@@ -1,8 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/psychoscript", "crates/psychoscript-gpu", "crates/psychoscript-mobile", "crates/psychoscript-std", "bench", "test262"]
-# wgpu-hal patched (below), not a member: not built, linted or formatted as ours.
-exclude = ["vendor/wgpu-hal"]
+# Patched crates (wgpu-hal: below; regress: `scripts/vendor-regress.sh`), not members: not built, linted or formatted
+# as ours.
+exclude = ["vendor/regress", "vendor/wgpu-hal"]
 
 [workspace.package]
 edition = "2024"

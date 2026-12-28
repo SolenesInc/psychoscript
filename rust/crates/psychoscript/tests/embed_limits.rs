@@ -499,6 +499,37 @@ fn sparse_array_fuel_steps_count_against_max_steps() {
 }
 
 #[test]
+fn a_regular_expression_stops_at_the_step_budget() {
+    let rt = Runtime::make().limits(steps(1_000_000));
+    // Each would take minutes to ages: by its paths, by looking ahead, by what one loop reads, and by what a back
+    // reference compares. A text beyond Latin letters is matched as code units, and with `u` as code points.
+    let bombs = [
+        "/^(a+)+$/.test('a'.repeat(60) + 'b')",
+        "/^(a+)+$/.test('a'.repeat(60) + '語')",
+        "/^(a+)+$/u.test('a'.repeat(60) + '語')",
+        "/^(?!(a+)+$)/.test('a'.repeat(60) + 'b')",
+        "/a{50000}b/.test('a'.repeat(1000000))",
+        "/^(a{100000})(?:\\1|x)*?y/.test('a'.repeat(5000000))",
+        "('a'.repeat(60) + 'b').search(/^(a+)+$/)",
+        "('a'.repeat(60) + 'b').match(/^(a+)+$/)",
+        "('a'.repeat(60) + 'b').replace(/^(a+)+$/g, '')",
+        "('a'.repeat(60) + 'b').split(/^(a+)+$/)",
+        "[...('a'.repeat(60) + 'b').matchAll(/^(a+)+$/g)]",
+    ];
+    for bomb in bombs {
+        let caught = format!("try {{ return {bomb} }} catch {{ return 'went on' }}");
+        assert_eq!(
+            failed(&rt.execute(&caught)).kind,
+            DiagnosticKind::StepExceeded,
+            "{bomb}"
+        );
+    }
+    // A run that stays below the budget gets what it asked for, however many matches it makes.
+    let many = "return 'ab '.repeat(10000).replace(/\\w+ /g, 'x').length";
+    assert_eq!(rt.execute(many).json().unwrap(), 10_000);
+}
+
+#[test]
 #[should_panic(expected = "max_steps must be at least 1.")]
 fn runtime_limits_rejects_zero_max_steps() {
     let _ = Runtime::make().limits(steps(0));

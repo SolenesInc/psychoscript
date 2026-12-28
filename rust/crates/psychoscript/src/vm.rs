@@ -1963,6 +1963,29 @@ impl Vm {
         self.host.meter.steps.saturating_add(pending)
     }
 
+    /// How many steps `Limits::max_steps` leaves the run.
+    pub(crate) fn steps_left(&self) -> u64 {
+        let cap = self.limits.max_steps.unwrap_or(u64::MAX);
+        cap.saturating_sub(self.steps_used())
+    }
+
+    /// Counts the steps of work that ran at once, such as a regular expression's match. Fails when it ran `out` of
+    /// those that were left.
+    pub(crate) fn spend_steps(&mut self, n: u64, out: bool) -> Result<(), Value> {
+        let Some(cap) = self.limits.max_steps else {
+            return Ok(());
+        };
+        self.settle_budget_plus(n);
+        if out {
+            self.step_exceeded(cap);
+        }
+        self.rebudget();
+        match self.fatal {
+            Some(_) => Err(Value::Undef),
+            None => Ok(()),
+        }
+    }
+
     pub(crate) fn rebudget(&mut self) {
         let mut b = self.host.meter.handover.min(self.host.meter.fuel).max(1);
         // With a step budget, stop at the cap rather than the fuel's next check: `budget_out` then accounts exactly
